@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Timer ripetuto</title>
+<meta name="theme-color" content="#101418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Timer">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #101418;
+    --panel: #1a2027;
+    --line: #2a323c;
+    --text: #eef2f5;
+    --muted: #8d99a6;
+    --accent: #3ddc97;
+    --stop: #ff6b6b;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center;
+    padding: calc(env(safe-area-inset-top) + 20px) 20px calc(env(safe-area-inset-bottom) + 24px);
+    user-select: none; -webkit-user-select: none; }
+  h1 { font-size: 17px; font-weight: 600; color: var(--muted); margin: 4px 0 18px; letter-spacing: .02em; }
+
+  .ring { position: relative; width: min(72vw, 300px); aspect-ratio: 1; margin-bottom: 26px; }
+  .ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .ring circle { fill: none; stroke-width: 10; }
+  .ring .track { stroke: var(--line); }
+  .ring .prog { stroke: var(--accent); stroke-linecap: round; transition: stroke .2s; }
+  .ring .center { position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; }
+  .big { font-size: clamp(44px, 15vw, 68px); font-weight: 300; font-variant-numeric: tabular-nums; }
+  .small { font-size: 15px; color: var(--muted); margin-top: 4px; min-height: 1.2em; }
+  .ring.flash .prog { stroke: #fff; }
+
+  .setter { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  .field { display: flex; flex-direction: column; align-items: center; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 16px; padding: 6px 4px; width: 104px; }
+  .field label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .field .row { display: flex; align-items: center; }
+  .field button { width: 30px; height: 40px; border: 0; background: none; color: var(--accent);
+    font-size: 26px; line-height: 1; padding: 0; }
+  .field input { width: 42px; border: 0; background: none; color: var(--text); text-align: center;
+    font-size: 28px; font-variant-numeric: tabular-nums; padding: 0; -moz-appearance: textfield; }
+  .field input::-webkit-outer-spin-button, .field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  .colon { font-size: 28px; color: var(--muted); }
+
+  .presets { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin-bottom: 26px; }
+  .presets button { border: 1px solid var(--line); background: var(--panel); color: var(--text);
+    border-radius: 999px; padding: 8px 14px; font-size: 15px; }
+
+  .main { width: min(80vw, 300px); height: 64px; border: 0; border-radius: 32px; font-size: 21px;
+    font-weight: 600; background: var(--accent); color: #062a1a; }
+  .main.running { background: var(--stop); color: #3a0808; }
+  .locked .setter, .locked .presets { opacity: .35; pointer-events: none; }
+
+  .note { margin-top: auto; padding-top: 22px; font-size: 13px; color: var(--muted); text-align: center;
+    max-width: 320px; line-height: 1.4; }
+  .err { color: var(--stop); }
+</style>
+</head>
+<body>
+  <h1>Timer ripetuto</h1>
+
+  <div class="ring" id="ring">
+    <svg viewBox="0 0 120 120" aria-hidden="true">
+      <circle class="track" cx="60" cy="60" r="52"></circle>
+      <circle class="prog" id="prog" cx="60" cy="60" r="52"></circle>
+    </svg>
+    <div class="center">
+      <div class="big" id="display">0:30</div>
+      <div class="small" id="sub">intervallo</div>
+    </div>
+  </div>
+
+  <div id="controls">
+    <div class="setter">
+      <div class="field">
+        <label for="min">min</label>
+        <div class="row">
+          <button data-step="min:-1" aria-label="meno un minuto">−</button>
+          <input id="min" type="number" inputmode="numeric" min="0" max="60" value="0">
+          <button data-step="min:1" aria-label="più un minuto">+</button>
+        </div>
+      </div>
+      <span class="colon">:</span>
+      <div class="field">
+        <label for="sec">sec</label>
+        <div class="row">
+          <button data-step="sec:-5" aria-label="meno cinque secondi">−</button>
+          <input id="sec" type="number" inputmode="numeric" min="0" max="59" value="30">
+          <button data-step="sec:5" aria-label="più cinque secondi">+</button>
+        </div>
+      </div>
+    </div>
+    <div class="presets">
+      <button data-preset="10">10 s</button>
+      <button data-preset="30">30 s</button>
+      <button data-preset="60">1 min</button>
+      <button data-preset="120">2 min</button>
+      <button data-preset="300">5 min</button>
+    </div>
+  </div>
+
+  <button class="main" id="go">Avvia</button>
+
+  <div class="note" id="note">Il suono parte allo scadere di ogni intervallo, finché non premi Stop.</div>
+
+<script>
+(() => {
+  const MAX_SEC = 60 * 60;          // 60 minuti
+  const MIN_SEC = 1;
+  const SR = 8000;                  // frequenza di campionamento del suono generato
+  const BEEP_LEN = 0.55;            // durata del suono in secondi
+
+  const $ = id => document.getElementById(id);
+  const minEl = $('min'), secEl = $('sec'), go = $('go'), display = $('display'),
+        sub = $('sub'), prog = $('prog'), ring = $('ring'), note = $('note');
+  const CIRC = 2 * Math.PI * 52;
+  prog.style.strokeDasharray = CIRC;
+  prog.style.strokeDashoffset = 0;
+
+  let running = false, interval = 30, audio = null, url = null, wakeLock = null,
+      ticker = null, lastPos = 0, beeps = 0, unmuteTimer = null;
+
+  // ---- impostazione intervallo ----
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function readInterval() {
+    let m = parseInt(minEl.value, 10); if (isNaN(m)) m = 0;
+    let s = parseInt(secEl.value, 10); if (isNaN(s)) s = 0;
+    m = clamp(m, 0, 60); s = clamp(s, 0, 59);
+    return clamp(m * 60 + s, MIN_SEC, MAX_SEC);
+  }
+  function writeInterval(t) {
+    t = clamp(Math.round(t), MIN_SEC, MAX_SEC);
+    minEl.value = Math.floor(t / 60);
+    secEl.value = t % 60;
+    interval = t;
+    if (!running) showIdle();
+    try { localStorage.setItem('intervallo', String(t)); } catch (e) {}
+  }
+  function fmt(t) {
+    t = Math.max(0, Math.ceil(t));
+    const m = Math.floor(t / 60), s = t % 60;
+    return m + ':' + String(s).padStart(2, '0');
+  }
+  function showIdle() {
+    display.textContent = fmt(interval);
+    sub.textContent = 'intervallo';
+    prog.style.strokeDashoffset = 0;
+  }
+
+  document.querySelectorAll('[data-step]').forEach(b => b.addEventListener('click', () => {
+    const [unit, d] = b.dataset.step.split(':');
+    const cur = readInterval();
+    let t = unit === 'min' ? cur + 60 * +d : cur + +d;
+    if (unit === 'sec' && +d < 0 && cur <= 5) t = cur - 1;   // sotto i 5 s scende di 1
+    writeInterval(t);
+  }));
+  document.querySelectorAll('[data-preset]').forEach(b =>
+    b.addEventListener('click', () => writeInterval(+b.dataset.preset)));
+  [minEl, secEl].forEach(el => {
+    el.addEventListener('change', () => writeInterval(readInterval()));
+    el.addEventListener('focus', () => el.select());
+  });
+
+  // ---- suono: una traccia audio lunga quanto l'intervallo, ripetuta in loop ----
+  // Così il ritmo è tenuto dal lettore audio del telefono, più preciso dei timer JavaScript.
+  function buildWav(seconds) {
+    const n = Math.round(seconds * SR);
+    const buf = new ArrayBuffer(44 + n);
+    const v = new DataView(buf);
+    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE');
+    w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, SR, true); v.setUint32(28, SR, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    w(36, 'data'); v.setUint32(40, n, true);
+    const data = new Uint8Array(buf, 44);
+    data.fill(128);
+    const len = Math.min(n, Math.round(BEEP_LEN * SR));
+    for (let i = 0; i < len; i++) {
+      const t = i / SR;
+      const attack = Math.min(1, t / 0.004);
+      const env = attack * Math.exp(-t * 7);
+      const y = 0.62 * Math.sin(2 * Math.PI * 880 * t)
+              + 0.25 * Math.sin(2 * Math.PI * 1760 * t) * Math.exp(-t * 6)
+              + 0.10 * Math.sin(2 * Math.PI * 2640 * t) * Math.exp(-t * 10);
+      data[i] = clamp(Math.round(128 + 125 * env * y), 0, 255);
+    }
+    return new Blob([buf], { type: 'audio/wav' });
+  }
+
+  // ---- schermo sempre acceso mentre il timer gira ----
+  async function lockScreen() {
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+  }
+  function unlockScreen() { try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null; }
+  document.addEventListener('visibilitychange', () => {
+    if (running && document.visibilityState === 'visible') lockScreen();
+  });
+
+  function start() {
+    interval = readInterval();
+    writeInterval(interval);
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(buildWav(interval));
+    audio = new Audio();
+    audio.src = url;
+    audio.loop = true;
+    audio.preload = 'auto';
+    audio.muted = true;       // il primo suono (all'avvio) è silenziato: si sente alla fine di ogni intervallo
+    const p = audio.play();
+    if (p && p.catch) p.catch(err => { stop(); note.innerHTML = '<span class="err">Non riesco a riprodurre il suono su questo dispositivo.</span>'; });
+    unmuteTimer = setTimeout(() => { if (audio) audio.muted = false; }, (Math.min(BEEP_LEN, interval * 0.5)) * 1000 + 80);
+
+    running = true; beeps = 0; lastPos = 0;
+    go.textContent = 'Stop'; go.classList.add('running');
+    document.body.classList.add('locked');
+    note.textContent = 'Lo schermo resta acceso mentre il timer è attivo.';
+    lockScreen();
+
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Timer ripetuto', artist: 'ogni ' + fmt(interval) });
+        navigator.mediaSession.setActionHandler('pause', stop);
+        navigator.mediaSession.setActionHandler('stop', stop);
+      } catch (e) {}
+    }
+    ticker = setInterval(tick, 100);
+    tick();
+  }
+
+  function tick() {
+    if (!audio) return;
+    const pos = audio.currentTime || 0;
+    if (pos + 0.5 < lastPos) {           // la traccia è ripartita: è appena suonato
+      beeps++;
+      ring.classList.add('flash');
+      setTimeout(() => ring.classList.remove('flash'), 250);
+    }
+    lastPos = pos;
+    const left = interval - pos;
+    display.textContent = fmt(left);
+    sub.textContent = beeps === 0 ? 'al primo suono' : (beeps === 1 ? '1 suono' : beeps + ' suoni');
+    prog.style.strokeDashoffset = CIRC * (pos / interval);
+  }
+
+  function stop() {
+    running = false;
+    clearInterval(ticker); clearTimeout(unmuteTimer);
+    if (audio) { try { audio.pause(); } catch (e) {} audio.removeAttribute('src'); try { audio.load(); } catch (e) {} audio = null; }
+    if (url) { URL.revokeObjectURL(url); url = null; }
+    unlockScreen();
+    go.textContent = 'Avvia'; go.classList.remove('running');
+    document.body.classList.remove('locked');
+    note.textContent = 'Il suono parte allo scadere di ogni intervallo, finché non premi Stop.';
+    showIdle();
+  }
+
+  go.addEventListener('click', () => running ? stop() : start());
+
+  // ---- avvio ----
+  let saved = 30;
+  try { const s = parseInt(localStorage.getItem('intervallo'), 10); if (s >= MIN_SEC && s <= MAX_SEC) saved = s; } catch (e) {}
+  writeInterval(saved);
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+  }
+})();
+</script>
+</body>
+</html>
