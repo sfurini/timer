@@ -112,14 +112,16 @@
 
   <button class="main" id="go">Avvia</button>
 
-  <div class="note" id="note">Il suono parte allo scadere di ogni intervallo, finché non premi Stop.</div>
+  <div class="note" id="note">Bip a 3, 2 e 1 secondo dalla fine di ogni intervallo, poi un bip lungo. Si ripete finché non premi Stop.</div>
 
 <script>
 (() => {
   const MAX_SEC = 60 * 60;          // 60 minuti
   const MIN_SEC = 1;
   const SR = 8000;                  // frequenza di campionamento del suono generato
-  const BEEP_LEN = 0.55;            // durata del suono in secondi
+  const LONG_LEN = 0.9;             // bip lungo allo scadere (secondi)
+  const SHORT_LEN = 0.15;           // bip brevi di preavviso (secondi)
+  const PRE_BEEPS = [3, 2, 1];      // secondi prima della fine
 
   const $ = id => document.getElementById(id);
   const minEl = $('min'), secEl = $('sec'), go = $('go'), display = $('display'),
@@ -185,17 +187,27 @@
     w(36, 'data'); v.setUint32(40, n, true);
     const data = new Uint8Array(buf, 44);
     data.fill(128);
-    const len = Math.min(n, Math.round(BEEP_LEN * SR));
-    for (let i = 0; i < len; i++) {
-      const t = i / SR;
-      const attack = Math.min(1, t / 0.004);
-      const env = attack * Math.exp(-t * 7);
-      const y = 0.62 * Math.sin(2 * Math.PI * 880 * t)
-              + 0.25 * Math.sin(2 * Math.PI * 1760 * t) * Math.exp(-t * 6)
-              + 0.10 * Math.sin(2 * Math.PI * 2640 * t) * Math.exp(-t * 10);
-      data[i] = clamp(Math.round(128 + 125 * env * y), 0, 255);
+    // Il ciclo inizia con il bip lungo (= fine dell'intervallo precedente)
+    // e contiene i bip brevi a 3, 2 e 1 secondo dalla propria fine.
+    const longLen = longBeepLen(seconds);
+    tone(data, 0, longLen, 1175);
+    for (const s of PRE_BEEPS) {
+      const start = seconds - s;
+      if (start >= longLen + 0.15) tone(data, start, SHORT_LEN, 880);
     }
     return new Blob([buf], { type: 'audio/wav' });
+  }
+  function longBeepLen(seconds) { return Math.max(0.2, Math.min(LONG_LEN, seconds - 0.1)); }
+  function tone(data, startSec, lenSec, f) {
+    const i0 = Math.round(startSec * SR), n = Math.round(lenSec * SR);
+    for (let i = 0; i < n && i0 + i < data.length; i++) {
+      const t = i / SR;
+      const env = Math.min(1, t / 0.005) * Math.min(1, (lenSec - t) / 0.03);  // attacco e rilascio morbidi
+      const y = 0.70 * Math.sin(2 * Math.PI * f * t)
+              + 0.20 * Math.sin(2 * Math.PI * 2 * f * t)
+              + 0.08 * Math.sin(2 * Math.PI * 3 * f * t);
+      data[i0 + i] = clamp(Math.round(128 + 125 * env * y), 0, 255);
+    }
   }
 
   // ---- schermo sempre acceso mentre il timer gira ----
@@ -221,7 +233,7 @@
     audio.muted = true;       // il primo suono (all'avvio) è silenziato: si sente alla fine di ogni intervallo
     const p = audio.play();
     if (p && p.catch) p.catch(err => { stop(); note.innerHTML = '<span class="err">Non riesco a riprodurre il suono su questo dispositivo.</span>'; });
-    unmuteTimer = setTimeout(() => { if (audio) audio.muted = false; }, (Math.min(BEEP_LEN, interval * 0.5)) * 1000 + 80);
+    unmuteTimer = setTimeout(() => { if (audio) audio.muted = false; }, longBeepLen(interval) * 1000 + 80);
 
     running = true; beeps = 0; lastPos = 0;
     go.textContent = 'Stop'; go.classList.add('running');
@@ -263,7 +275,7 @@
     unlockScreen();
     go.textContent = 'Avvia'; go.classList.remove('running');
     document.body.classList.remove('locked');
-    note.textContent = 'Il suono parte allo scadere di ogni intervallo, finché non premi Stop.';
+    note.textContent = 'Bip a 3, 2 e 1 secondo dalla fine di ogni intervallo, poi un bip lungo. Si ripete finché non premi Stop.';
     showIdle();
   }
 

@@ -1,6 +1,6 @@
 // Service worker: tiene l'app disponibile anche senza connessione.
 // Cambia VERSION a ogni aggiornamento per far scaricare i file nuovi.
-const VERSION = 'timer-v1';
+const VERSION = 'timer-v2';
 const FILES = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
