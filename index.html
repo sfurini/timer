@@ -118,10 +118,10 @@
 (() => {
   const MAX_SEC = 60 * 60;          // 60 minuti
   const MIN_SEC = 1;
-  const SR = 8000;                  // frequenza di campionamento del suono generato
   const LONG_LEN = 0.9;             // bip lungo allo scadere (secondi)
   const SHORT_LEN = 0.15;           // bip brevi di preavviso (secondi)
   const PRE_BEEPS = [3, 2, 1];      // secondi prima della fine
+  const LOOKAHEAD = 1.0;            // quanto in anticipo si programmano i bip (secondi)
 
   const $ = id => document.getElementById(id);
   const minEl = $('min'), secEl = $('sec'), go = $('go'), display = $('display'),
@@ -129,9 +129,10 @@
   const CIRC = 2 * Math.PI * 52;
   prog.style.strokeDasharray = CIRC;
   prog.style.strokeDashoffset = 0;
+  const IDLE_NOTE = note.textContent;
 
-  let running = false, interval = 30, audio = null, url = null, wakeLock = null,
-      ticker = null, lastPos = 0, beeps = 0, unmuteTimer = null;
+  let running = false, interval = 30, ctx = null, wakeLock = null,
+      ticker = null, startWall = 0, scheduledUntil = 0, lastCount = 0, voices = [];
 
   // ---- impostazione intervallo ----
   function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
@@ -150,7 +151,7 @@
     try { localStorage.setItem('intervallo', String(t)); } catch (e) {}
   }
   function fmt(t) {
-    t = Math.max(0, Math.ceil(t));
+    t = Math.max(0, Math.ceil(t - 1e-6));
     const m = Math.floor(t / 60), s = t % 60;
     return m + ':' + String(s).padStart(2, '0');
   }
@@ -174,40 +175,70 @@
     el.addEventListener('focus', () => el.select());
   });
 
-  // ---- suono: una traccia audio lunga quanto l'intervallo, ripetuta in loop ----
-  // Così il ritmo è tenuto dal lettore audio del telefono, più preciso dei timer JavaScript.
-  function buildWav(seconds) {
-    const n = Math.round(seconds * SR);
-    const buf = new ArrayBuffer(44 + n);
-    const v = new DataView(buf);
-    const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
-    w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE');
-    w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, SR, true); v.setUint32(28, SR, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
-    w(36, 'data'); v.setUint32(40, n, true);
-    const data = new Uint8Array(buf, 44);
-    data.fill(128);
-    // Il ciclo inizia con il bip lungo (= fine dell'intervallo precedente)
-    // e contiene i bip brevi a 3, 2 e 1 secondo dalla propria fine.
-    const longLen = longBeepLen(seconds);
-    tone(data, 0, longLen, 1175);
+  // ---- tempo: tutto segue l'orologio di sistema ----
+  const nowSec = () => performance.now() / 1000;
+  function longBeepLen(T) { return Math.max(0.2, Math.min(LONG_LEN, T - 0.1)); }
+
+  // Eventi sonori del ciclo k (k = 1, 2, ...), in secondi dall'avvio.
+  function cycleEvents(k, T) {
+    const end = k * T, ev = [];
+    const prevLong = longBeepLen(T);
     for (const s of PRE_BEEPS) {
-      const start = seconds - s;
-      if (start >= longLen + 0.15) tone(data, start, SHORT_LEN, 880);
+      if (T - s >= prevLong + 0.15) ev.push({ t: end - s, len: SHORT_LEN, f: 880 });
     }
-    return new Blob([buf], { type: 'audio/wav' });
+    ev.push({ t: end, len: longBeepLen(T), f: 1175 });
+    return ev;
   }
-  function longBeepLen(seconds) { return Math.max(0.2, Math.min(LONG_LEN, seconds - 0.1)); }
-  function tone(data, startSec, lenSec, f) {
-    const i0 = Math.round(startSec * SR), n = Math.round(lenSec * SR);
-    for (let i = 0; i < n && i0 + i < data.length; i++) {
-      const t = i / SR;
-      const env = Math.min(1, t / 0.005) * Math.min(1, (lenSec - t) / 0.03);  // attacco e rilascio morbidi
-      const y = 0.70 * Math.sin(2 * Math.PI * f * t)
-              + 0.20 * Math.sin(2 * Math.PI * 2 * f * t)
-              + 0.08 * Math.sin(2 * Math.PI * 3 * f * t);
-      data[i0 + i] = clamp(Math.round(128 + 125 * env * y), 0, 255);
+
+  // ---- suono con Web Audio, programmato in anticipo sull'orologio audio ----
+  function ensureAudio() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ctx = new AC();
     }
+    if (ctx.state !== 'running') ctx.resume().catch(() => {});
+    // un suono muto, dentro il tocco, sblocca l'audio su iOS
+    const b = ctx.createBuffer(1, 1, 22050), s = ctx.createBufferSource();
+    s.buffer = b; s.connect(ctx.destination); s.start(0);
+  }
+
+  function playTone(when, len, f) {
+    const g = ctx.createGain();
+    g.connect(ctx.destination);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(0.6, when + 0.006);
+    g.gain.setValueAtTime(0.6, when + Math.max(0.01, len - 0.04));
+    g.gain.linearRampToValueAtTime(0, when + len);
+    const parts = [[f, 1], [2 * f, 0.3], [3 * f, 0.12]];
+    for (const [freq, amp] of parts) {
+      const o = ctx.createOscillator(), og = ctx.createGain();
+      o.type = 'sine'; o.frequency.value = freq; og.gain.value = amp;
+      o.connect(og); og.connect(g);
+      o.start(when); o.stop(when + len + 0.02);
+      voices.push(o);
+      o.onended = () => { const i = voices.indexOf(o); if (i >= 0) voices.splice(i, 1); };
+    }
+  }
+
+  // Ogni 100 ms: programma i bip che cadono nel prossimo secondo.
+  function schedule() {
+    if (!ctx) return;
+    if (ctx.state !== 'running') { ctx.resume().catch(() => {}); return; }
+    const wallNow = nowSec(), audioNow = ctx.currentTime;
+    const elapsed = wallNow - startWall;
+    const horizon = elapsed + LOOKAHEAD;
+    if (scheduledUntil < elapsed) scheduledUntil = elapsed;      // non recuperare bip passati
+    const kFrom = Math.max(1, Math.floor(scheduledUntil / interval));
+    const kTo = Math.floor((horizon + 3) / interval) + 1;
+    for (let k = kFrom; k <= kTo; k++) {
+      for (const e of cycleEvents(k, interval)) {
+        if (e.t > scheduledUntil && e.t <= horizon) {
+          playTone(audioNow + (e.t - elapsed), e.len, e.f);
+        }
+      }
+    }
+    scheduledUntil = horizon;
   }
 
   // ---- schermo sempre acceso mentre il timer gira ----
@@ -216,66 +247,55 @@
   }
   function unlockScreen() { try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null; }
   document.addEventListener('visibilitychange', () => {
-    if (running && document.visibilityState === 'visible') lockScreen();
+    if (running && document.visibilityState === 'visible') {
+      lockScreen();
+      if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+    }
   });
 
   function start() {
     interval = readInterval();
     writeInterval(interval);
-    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
-
-    if (url) URL.revokeObjectURL(url);
-    url = URL.createObjectURL(buildWav(interval));
-    audio = new Audio();
-    audio.src = url;
-    audio.loop = true;
-    audio.preload = 'auto';
-    audio.muted = true;       // il primo suono (all'avvio) è silenziato: si sente alla fine di ogni intervallo
-    const p = audio.play();
-    if (p && p.catch) p.catch(err => { stop(); note.innerHTML = '<span class="err">Non riesco a riprodurre il suono su questo dispositivo.</span>'; });
-    unmuteTimer = setTimeout(() => { if (audio) audio.muted = false; }, longBeepLen(interval) * 1000 + 80);
-
-    running = true; beeps = 0; lastPos = 0;
+    try { ensureAudio(); } catch (e) {
+      note.innerHTML = '<span class="err">Questo dispositivo non permette di riprodurre il suono.</span>';
+      return;
+    }
+    running = true;
+    startWall = nowSec();
+    scheduledUntil = 0; lastCount = 0;
     go.textContent = 'Stop'; go.classList.add('running');
     document.body.classList.add('locked');
     note.textContent = 'Lo schermo resta acceso mentre il timer è attivo.';
     lockScreen();
-
-    if ('mediaSession' in navigator) {
-      try {
-        navigator.mediaSession.metadata = new MediaMetadata({ title: 'Timer ripetuto', artist: 'ogni ' + fmt(interval) });
-        navigator.mediaSession.setActionHandler('pause', stop);
-        navigator.mediaSession.setActionHandler('stop', stop);
-      } catch (e) {}
-    }
     ticker = setInterval(tick, 100);
     tick();
   }
 
   function tick() {
-    if (!audio) return;
-    const pos = audio.currentTime || 0;
-    if (pos + 0.5 < lastPos) {           // la traccia è ripartita: è appena suonato
-      beeps++;
+    if (!running) return;
+    schedule();
+    const elapsed = nowSec() - startWall;
+    const count = Math.floor(elapsed / interval);
+    const pos = elapsed - count * interval;
+    if (count !== lastCount) {
+      lastCount = count;
       ring.classList.add('flash');
       setTimeout(() => ring.classList.remove('flash'), 250);
     }
-    lastPos = pos;
-    const left = interval - pos;
-    display.textContent = fmt(left);
-    sub.textContent = beeps === 0 ? 'al primo suono' : (beeps === 1 ? '1 suono' : beeps + ' suoni');
+    display.textContent = fmt(interval - pos);
+    sub.textContent = count === 0 ? 'al primo suono' : (count === 1 ? '1 ciclo' : count + ' cicli');
     prog.style.strokeDashoffset = CIRC * (pos / interval);
   }
 
   function stop() {
     running = false;
-    clearInterval(ticker); clearTimeout(unmuteTimer);
-    if (audio) { try { audio.pause(); } catch (e) {} audio.removeAttribute('src'); try { audio.load(); } catch (e) {} audio = null; }
-    if (url) { URL.revokeObjectURL(url); url = null; }
+    clearInterval(ticker);
+    for (const o of voices.slice()) { try { o.stop(); } catch (e) {} }
+    voices = [];
     unlockScreen();
     go.textContent = 'Avvia'; go.classList.remove('running');
     document.body.classList.remove('locked');
-    note.textContent = 'Bip a 3, 2 e 1 secondo dalla fine di ogni intervallo, poi un bip lungo. Si ripete finché non premi Stop.';
+    note.textContent = IDLE_NOTE;
     showIdle();
   }
 
@@ -287,7 +307,10 @@
   writeInterval(saved);
 
   if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+        .then(r => r.update()).catch(() => {});
+    });
   }
 })();
 </script>
