@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>Timer ripetuto</title>
+<title>Repeat Timer</title>
 <meta name="theme-color" content="#101418">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -68,7 +68,7 @@
 </style>
 </head>
 <body>
-  <h1>Timer ripetuto</h1>
+  <h1>Repeat Timer</h1>
 
   <div class="ring" id="ring">
     <svg viewBox="0 0 120 120" aria-hidden="true">
@@ -77,7 +77,7 @@
     </svg>
     <div class="center">
       <div class="big" id="display">0:30</div>
-      <div class="small" id="sub">intervallo</div>
+      <div class="small" id="sub">interval</div>
     </div>
   </div>
 
@@ -86,18 +86,18 @@
       <div class="field">
         <label for="min">min</label>
         <div class="row">
-          <button data-step="min:-1" aria-label="meno un minuto">−</button>
+          <button data-step="min:-1" aria-label="minus one minute">−</button>
           <input id="min" type="number" inputmode="numeric" min="0" max="60" value="0">
-          <button data-step="min:1" aria-label="più un minuto">+</button>
+          <button data-step="min:1" aria-label="plus one minute">+</button>
         </div>
       </div>
       <span class="colon">:</span>
       <div class="field">
         <label for="sec">sec</label>
         <div class="row">
-          <button data-step="sec:-5" aria-label="meno cinque secondi">−</button>
+          <button data-step="sec:-5" aria-label="minus five seconds">−</button>
           <input id="sec" type="number" inputmode="numeric" min="0" max="59" value="30">
-          <button data-step="sec:5" aria-label="più cinque secondi">+</button>
+          <button data-step="sec:5" aria-label="plus five seconds">+</button>
         </div>
       </div>
     </div>
@@ -110,9 +110,9 @@
     </div>
   </div>
 
-  <button class="main" id="go">Avvia</button>
+  <button class="main" id="go">Start</button>
 
-  <div class="note" id="note">Bip a 3, 2 e 1 secondo dalla fine di ogni intervallo, poi un bip lungo. Si ripete finché non premi Stop.</div>
+  <div class="note" id="note">Beeps at 3, 2 and 1 seconds before the end of each interval, then a long beep. Repeats until you press Stop.</div>
 
 <script>
 (() => {
@@ -157,7 +157,7 @@
   }
   function showIdle() {
     display.textContent = fmt(interval);
-    sub.textContent = 'intervallo';
+    sub.textContent = 'interval';
     prog.style.strokeDashoffset = 0;
   }
 
@@ -257,7 +257,7 @@
     interval = readInterval();
     writeInterval(interval);
     try { ensureAudio(); } catch (e) {
-      note.innerHTML = '<span class="err">Questo dispositivo non permette di riprodurre il suono.</span>';
+      note.innerHTML = '<span class="err">This device does not allow sound playback.</span>';
       return;
     }
     running = true;
@@ -265,7 +265,7 @@
     scheduledUntil = 0; lastCount = 0;
     go.textContent = 'Stop'; go.classList.add('running');
     document.body.classList.add('locked');
-    note.textContent = 'Lo schermo resta acceso mentre il timer è attivo.';
+    note.textContent = 'The screen stays on while the timer is running.';
     lockScreen();
     ticker = setInterval(tick, 100);
     tick();
@@ -283,7 +283,7 @@
       setTimeout(() => ring.classList.remove('flash'), 250);
     }
     display.textContent = fmt(interval - pos);
-    sub.textContent = count === 0 ? 'al primo suono' : (count === 1 ? '1 ciclo' : count + ' cicli');
+    sub.textContent = count === 0 ? 'until first beep' : (count === 1 ? '1 cycle' : count + ' cycles');
     prog.style.strokeDashoffset = CIRC * (pos / interval);
   }
 
@@ -293,7 +293,7 @@
     for (const o of voices.slice()) { try { o.stop(); } catch (e) {} }
     voices = [];
     unlockScreen();
-    go.textContent = 'Avvia'; go.classList.remove('running');
+    go.textContent = 'Start'; go.classList.remove('running');
     document.body.classList.remove('locked');
     note.textContent = IDLE_NOTE;
     showIdle();

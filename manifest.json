@@ -1,8 +1,8 @@
 {
-  "name": "Timer ripetuto",
+  "name": "Repeat Timer",
   "short_name": "Timer",
-  "description": "Un suono a ogni intervallo, finché non lo fermi.",
-  "lang": "it",
+  "description": "A beep at every interval, until you stop it.",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
